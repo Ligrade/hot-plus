@@ -2,7 +2,9 @@ import Foundation
 
 /// Charge CPU globale (0–100 %), calculée entre deux lectures des compteurs du noyau.
 final class CPUUsage {
-    private var last: (busy: UInt64, total: UInt64)?
+    /// Compteurs bruts de tous les cœurs. 32 bits : ils repassent par zéro après de longs mois sans redémarrer,
+    /// d'où les écarts calculés compteur par compteur avec débordement (&-).
+    private var last: [UInt32] = []
 
     func read() -> Int? {
         var count: natural_t = 0
@@ -12,19 +14,20 @@ final class CPUUsage {
               let info else { return nil }
         defer { vm_deallocate(mach_task_self_, vm_address_t(UInt(bitPattern: info)), vm_size_t(infoCount) * vm_size_t(MemoryLayout<integer_t>.size)) }
 
+        let now = (0..<Int(infoCount)).map { UInt32(bitPattern: info[$0]) }
+        defer { last = now }
+        return Self.load(from: last, to: now)
+    }
+
+    static func load(from last: [UInt32], to now: [UInt32]) -> Int? {
+        guard !last.isEmpty, last.count == now.count else { return nil }
         var busy: UInt64 = 0, total: UInt64 = 0
-        let stride = Int(CPU_STATE_MAX)
-        for i in 0..<Int(count) {
-            let u = UInt64(info[i * stride + Int(CPU_STATE_USER)])
-            let s = UInt64(info[i * stride + Int(CPU_STATE_SYSTEM)])
-            let n = UInt64(info[i * stride + Int(CPU_STATE_NICE)])
-            let idle = UInt64(info[i * stride + Int(CPU_STATE_IDLE)])
-            busy += u + s + n
-            total += u + s + n + idle
+        for i in now.indices {
+            let d = UInt64(now[i] &- last[i])
+            total += d
+            if i % Int(CPU_STATE_MAX) != Int(CPU_STATE_IDLE) { busy += d }
         }
-        defer { last = (busy, total) }
-        guard let p = last, total > p.total else { return nil }
-        let pct = Double(busy &- p.busy) / Double(total - p.total) * 100
-        return min(100, max(0, Int(pct.rounded())))
+        guard total > 0 else { return nil }
+        return min(100, Int((Double(busy) / Double(total) * 100).rounded()))
     }
 }

@@ -1,18 +1,16 @@
 import SwiftUI
 
 extension Level {
-    var color: Color { [Color.green, .yellow, .orange, .red][rawValue] }
-}
-
-extension Pressure {
-    var color: Color {
-        switch self { case .nominal: return .green; case .fair: return .yellow; default: return .red }
-    }
+    /// Même couleur que l'icône du thermomètre.
+    var color: Color { Color(nsColor: HotIcon.tones[step]) }
 }
 
 struct FlameLogo: View {
+    /// Lu dans l'app elle-même : l'icône fournie par macOS (en cache) peut manquer juste après un remplacement de l'app.
+    private static let image: NSImage? = Bundle.main.url(forResource: "AppIcon", withExtension: "icns").flatMap { NSImage(contentsOf: $0) } ?? NSApp.applicationIconImage
+
     var body: some View {
-        if let img = NSApp.applicationIconImage { Image(nsImage: img).resizable().interpolation(.high) }
+        if let img = Self.image { Image(nsImage: img).resizable().interpolation(.high) }
     }
 }
 
@@ -86,23 +84,23 @@ struct TopPage: View {
     @ObservedObject var s = Settings.shared
     @State private var pulse = false
 
-    private func gb(_ v: Double) -> String { "\(v.formatted(.number.precision(.fractionLength(1)))) \(s.t(.gigabytes))" }
+    private func gb(_ v: Double) -> String { "\(v.text(s.lang, digits: 1)) \(s.t(.gigabytes))" }
 
     private var headline: (value: String, caption: String)? {
         switch resource {
         case .cpu:
             guard let w = monitor.liveWatts else { return nil }
-            return ("\(w.formatted(.number.precision(.fractionLength(0)))) W", s.t(.macPower))
+            return ("\(w.text(s.lang, digits: 0)) W", s.t(.macPower))
         case .ram:
             guard let r = monitor.liveRAM ?? monitor.ram else { return nil }
-            return ("\(r.usedGB.formatted(.number.precision(.fractionLength(1)))) / \(r.totalGB.formatted(.number.precision(.fractionLength(0)))) \(s.t(.gigabytes))", s.t(.usedLabel))
+            return ("\(r.usedGB.text(s.lang, digits: 1)) / \(r.totalGB.text(s.lang, digits: 0)) \(s.t(.gigabytes))", s.t(.usedLabel))
         }
     }
 
     private func value(_ t: AppEnergy.Top) -> String {
         switch resource {
         case .cpu: return t.value < 0.5 ? "<1 %" : "\(Int(t.value.rounded())) %"
-        case .ram: return "\(t.value.formatted(.number.precision(.fractionLength(1)))) \(s.t(.gigabytes))"
+        case .ram: return gb(t.value)
         }
     }
 
@@ -124,14 +122,18 @@ struct TopPage: View {
                 }
                 Spacer(minLength: 0)
                 VStack(alignment: .trailing, spacing: 2) {
-                    HStack(spacing: 5) {
-                        Circle().fill(Color.green).frame(width: 6, height: 6).opacity(pulse ? 1 : 0.35)
-                        Text(s.t(.live)).font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
+                    // Page CPU : pas de « En direct » ici, macOS ne met les watts à jour qu'environ une fois par minute.
+                    if resource == .ram {
+                        HStack(spacing: 5) {
+                            Circle().fill(Color.green).frame(width: 6, height: 6).opacity(pulse ? 1 : 0.35)
+                            Text(s.t(.live)).font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
+                        }
                     }
                     // CPU : consommation du Mac en watts. RAM : utilisé / total.
                     if let big = headline {
                         Text(big.value).font(.system(size: 17, weight: .semibold, design: .rounded)).monospacedDigit()
                         Text(big.caption).font(.caption2).foregroundStyle(.secondary)
+                        if resource == .cpu { Text(s.t(.macPowerRate)).font(.caption2).foregroundStyle(.tertiary) }
                     }
                     // Swap du Mac (page RAM) : en orange quand plus de la moitié de la RAM part sur le disque.
                     if resource == .ram, s.showSwap, let sw = monitor.swap, sw.usedGB >= 0.05 {
@@ -156,7 +158,8 @@ struct TopPage: View {
                 let lead = max(monitor.tops.first?.value ?? 1, 0.001)
                 VStack(spacing: 4) {
                     ForEach(monitor.tops) { t in
-                        TopRow(top: t, value: value(t), fraction: t.value / lead)
+                        TopRow(top: t, name: t.isSystem ? s.t(.system) : t.name, value: value(t), fraction: t.value / lead)
+                            .help(t.isSystem ? s.t(.systemHint) : "")
                     }
                 }
             }
@@ -175,19 +178,22 @@ struct TopPage: View {
 /// Une app du Top 6 : icône, nom, barre relative au premier, valeur (pas d'action au clic pour l'instant).
 struct TopRow: View {
     let top: AppEnergy.Top
+    let name: String
     let value: String
     let fraction: Double
 
     var body: some View {
             HStack(spacing: 10) {
-                if let icon = NSRunningApplication(processIdentifier: top.pid)?.icon {
+                if top.isSystem {
+                    Image(systemName: "gearshape.fill").font(.system(size: 17)).foregroundStyle(.secondary).frame(width: 24, height: 24)
+                } else if let icon = AppIcons.app(top.pid, name: top.name) {
                     Image(nsImage: icon).resizable().frame(width: 24, height: 24)
                 } else {
                     RoundedRectangle(cornerRadius: 5).fill(Color.secondary.opacity(0.2)).frame(width: 24, height: 24)
                 }
                 VStack(alignment: .leading, spacing: 4) {
                     HStack {
-                        Text(top.name).font(.callout).lineLimit(1)
+                        Text(name).font(.callout).lineLimit(1)
                         Spacer(minLength: 6)
                         Text(value).font(.callout.weight(.medium)).monospacedDigit()
                     }
@@ -222,7 +228,7 @@ struct HogNote: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            if let icon = NSRunningApplication(processIdentifier: hog.pid)?.icon {
+            if let icon = AppIcons.app(hog.pid, name: hog.name) {
                 Image(nsImage: icon).resizable().frame(width: 18, height: 18)
             } else {
                 Image(systemName: "bolt.fill").foregroundStyle(.orange).frame(width: 18, height: 18)
@@ -236,7 +242,7 @@ struct HogNote: View {
                     metric("CPU", hog.cpu < 1 ? "<1 %" : "\(hog.cpu) %", hot: Double(hog.cpu) * AppEnergy.cores >= 50) // ≥ la moitié d'un cœur
                     if let g = hog.gpu { metric("GPU", "\(g) %", hot: g >= 30) }
                     if let r = hog.ramGB {
-                        metric(L.ram.text(lang), "\(r.formatted(.number.precision(.fractionLength(1)))) \(L.gigabytes.text(lang))", hot: r >= 4)
+                        metric(L.ram.text(lang), "\(r.text(lang, digits: 1)) \(L.gigabytes.text(lang))", hot: r >= 4)
                     }
                 }
             }
@@ -244,13 +250,19 @@ struct HogNote: View {
         }
         .padding(.horizontal, 10).padding(.vertical, 7)
         .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.orange.opacity(0.12)))
-        .help("≈ \(hog.watts.formatted(.number.precision(.fractionLength(1)))) W")
+        .help("≈ \(hog.watts.text(lang, digits: 1)) W")
         .onAppear { withAnimation(.easeInOut(duration: 1).repeatForever(autoreverses: true)) { pulse = true } }
     }
 }
 
 struct PopoverView: View {
+    static let width: CGFloat = 300
     @ObservedObject var monitor: Monitor
+    /// Hauteur voulue par la page affichée : l'AppDelegate y ajuste la bulle.
+    let onHeight: (CGFloat) -> Void
+    @Environment(\.colorScheme) private var scheme
+    @State private var mainHeight: CGFloat = 0
+    @State private var topHeight: CGFloat = 0
     @ObservedObject var s = Settings.shared
 
     private func open(_ r: AppEnergy.Resource?) {
@@ -259,25 +271,43 @@ struct PopoverView: View {
 
     var body: some View {
         ZStack(alignment: .topLeading) {
-            main
-                .offset(x: monitor.topPage == nil ? 0 : -300)
+            mainPage
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { mainHeight = $0 }
+                .offset(x: monitor.topPage == nil ? 0 : -Self.width)
                 .opacity(monitor.topPage == nil ? 1 : 0)
             if let r = monitor.topPage {
                 TopPage(monitor: monitor, resource: r) { open(nil) }
                     .padding(20)
-                    .frame(width: 300).frame(maxHeight: .infinity, alignment: .top)
+                    .frame(width: Self.width)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { topHeight = $0 }
                     .transition(.move(edge: .trailing))
             }
         }
-        .frame(width: 300)
-                .clipped()
+        .frame(width: Self.width)
+        // minHeight 0 : la vue suit la bulle, sans déborder, et le contenu reste calé en haut pendant qu'elle change de taille.
+        .frame(minHeight: 0, maxHeight: .infinity, alignment: .top)
+        .clipped()
+        .onChange(of: monitor.topPage == nil ? mainHeight : topHeight) { onHeight($0) }
     }
+
+    private func levelIcon(_ l: Level?, size: CGFloat) -> NSImage {
+        guard let l else { return pressureIcon(size: size) }
+        return AppIcons.drawn("t\(l.step)|\(size)|\(scheme)") { l.icon(size: size) }
+    }
+
+    private func pressureIcon(size: CGFloat) -> NSImage {
+        AppIcons.drawn("p\(monitor.pressure.step)|\(size)|\(scheme)") { monitor.pressure.icon(size: size) }
+    }
+
+    /// Page principale à sa hauteur naturelle (sert aussi à mesurer la bulle avant l'ouverture).
+    var mainPage: some View { main.fixedSize(horizontal: false, vertical: true) }
 
     private var main: some View {
         let level = monitor.level
         return VStack(alignment: .leading, spacing: 16) {
             HStack(alignment: .center, spacing: 12) {
-                Image(nsImage: level?.icon(size: 56) ?? monitor.pressure.icon(size: 56)).resizable().frame(width: 48, height: 48)
+                Image(nsImage: levelIcon(level, size: 56)).resizable().frame(width: 48, height: 48)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(monitor.reading.map { s.format($0.max) } ?? "—")
                         .font(.system(size: 34, weight: .semibold, design: .rounded)).monospacedDigit()
@@ -301,20 +331,21 @@ struct PopoverView: View {
 
             VStack(alignment: .leading, spacing: 8) {
                 Text(s.t(.usage)).font(.caption).foregroundStyle(.secondary)
-                UsageRow(label: s.t(.cpu), percent: monitor.cpu) { open(.cpu) }
-                UsageRow(label: s.t(.ram), percent: monitor.ram?.percent,
-                         detail: monitor.ram.map { String(format: "%.1f / %.0f GB", $0.usedGB, $0.totalGB) }) { open(.ram) }
+                UsageRow(label: s.t(.cpu), percent: monitor.liveCPU ?? monitor.cpu) { open(.cpu) } // en direct toutes les 2 s, comme la note
+                UsageRow(label: s.t(.ram), percent: (monitor.liveRAM ?? monitor.ram)?.percent,
+                         detail: (monitor.liveRAM ?? monitor.ram).map { "\($0.usedGB.text(s.lang, digits: 1)) / \($0.totalGB.text(s.lang, digits: 0)) \(s.t(.gigabytes))" }) { open(.ram) }
                 UsageRow(label: s.t(.gpu), percent: monitor.gpu)
-                if let hog = monitor.hog, monitor.topPage == nil {
+                if let hog = monitor.hog {
                     HogNote(hog: hog, text: s.t(hog.tool.map { .appHogTool($0, hog.name) } ?? .appHog(hog.name)), lang: s.lang)
-                        .transition(.opacity)
+                        // Apparaît une fois la place faite, pour ne pas passer sur la pression thermique.
+                        .transition(.asymmetric(insertion: .opacity.animation(.easeOut(duration: 0.2).delay(0.2)), removal: .opacity.animation(.easeOut(duration: 0.1))))
                 }
             }
 
             Divider()
 
             HStack(alignment: .top, spacing: 10) {
-                Image(nsImage: monitor.pressure.icon(size: 40)).resizable().frame(width: 28, height: 28)
+                Image(nsImage: pressureIcon(size: 40)).resizable().frame(width: 28, height: 28)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(s.t(.pressure)).font(.caption).foregroundStyle(.secondary)
                     Text(s.t(monitor.pressure.label)).font(.headline)

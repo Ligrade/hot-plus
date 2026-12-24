@@ -9,23 +9,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var settingsWindow: NSWindow?
     private var aboutWindow: NSWindow?
     private var bag = Set<AnyCancellable>()
+    /// Fermeture en cours (≈ 0,5 s d'animation, pendant laquelle `isShown` reste vrai) : heure de début, et réouverture demandée entre-temps.
+    private var closingSince: TimeInterval?
+    private var reopen = false
 
     func applicationDidFinishLaunching(_ n: Notification) {
         NSApp.setActivationPolicy(.accessory)
+        NSApp.mainMenu = shortcutsMenu()
 
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         if let b = item.button {
             b.font = .monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
             b.target = self
             b.action = #selector(clicked)
-            b.sendAction(on: [.leftMouseUp, .rightMouseUp])
+            b.sendAction(on: [.leftMouseDown, .rightMouseUp]) // à l'appui, comme les menus : voir clicked(_:)
         }
 
         popover.behavior = .transient
         popover.delegate = self
-        popover.contentViewController = NSHostingController(rootView: PopoverView(monitor: monitor))
 
-        monitor.objectWillChange.merge(with: settings.objectWillChange)
+        // Seulement ce que le titre affiche : une mise à jour par mesure.
+        monitor.$reading.map { _ in }.merge(with: monitor.$pressure.map { _ in }, settings.objectWillChange)
             .receive(on: DispatchQueue.main) // après la mise à jour des valeurs
             .sink { [weak self] _ in self?.updateTitle() }
             .store(in: &bag)
@@ -53,6 +57,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }.store(in: &bag)
     }
 
+    /// Menu jamais affiché (app sans Dock), mais nécessaire pour que ⌘W, ⌘, et ⌘Q marchent dans les fenêtres.
+    private func shortcutsMenu() -> NSMenu {
+        let menu = NSMenu()
+        menu.addItem(withTitle: settings.t(.settings), action: #selector(showSettings), keyEquivalent: ",").target = self
+        menu.addItem(withTitle: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        menu.addItem(withTitle: settings.t(.quit), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        let main = NSMenu(), root = NSMenuItem()
+        root.submenu = menu
+        main.addItem(root)
+        return main
+    }
+
+    /// « Lancer au démarrage » a pu changer dans les Réglages Système.
+    func applicationDidBecomeActive(_ n: Notification) { settings.refreshLaunchAtLogin() }
+
     private func updateTitle() {
         guard let b = item.button else { return }
         let value: String, icon: NSImage
@@ -75,6 +94,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func clicked(_ sender: NSStatusBarButton) {
         if NSApp.currentEvent?.type == .rightMouseUp {
+            reopen = false
             popover.performClose(nil)
             let menu = NSMenu()
             menu.addItem(withTitle: settings.t(.about), action: #selector(showAbout), keyEquivalent: "").target = self
@@ -84,16 +104,40 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             item.menu = menu
             sender.performClick(nil)
             item.menu = nil
+        } else if let since = closingSince {
+            // Un appui antérieur au début de la fermeture est celui qui l'a déclenchée : on ne rouvre pas.
+            if let e = NSApp.currentEvent, e.type == .leftMouseDown, e.timestamp <= since { return }
+            reopen.toggle()
         } else if popover.isShown {
             popover.performClose(nil)
         } else {
-            monitor.watchApps = true
-            popover.show(relativeTo: sender.bounds, of: sender, preferredEdge: .minY)
-            popover.contentViewController?.view.window?.makeKey()
+            openPopover()
         }
     }
 
+    private func openPopover() {
+        guard let b = item.button, !popover.isShown else { return }
+        monitor.watchApps = true
+        // Contenu créé à l'ouverture et retiré à la fermeture : gardé, il se redessinerait à chaque mesure, bulle fermée.
+        let view = PopoverView(monitor: monitor) { [weak self] h in
+            DispatchQueue.main.async { self?.resizePopover(h) } // hors de la mise à jour SwiftUI
+        }
+        let host = NSHostingController(rootView: view)
+        host.sizingOptions = [] // la taille de la bulle est fixée ici, pas par SwiftUI
+        popover.contentViewController = host
+        // Taille connue avant l'ouverture : la bulle s'ouvre centrée sous l'icône.
+        resizePopover(NSHostingController(rootView: view.mainPage).sizeThatFits(in: NSSize(width: PopoverView.width, height: 2000)).height)
+        popover.show(relativeTo: b.bounds, of: b, preferredEdge: .minY)
+        popover.contentViewController?.view.window?.makeKey()
+    }
+
+    private func resizePopover(_ height: CGFloat) {
+        let size = NSSize(width: PopoverView.width, height: height.rounded(.up))
+        if height > 0, popover.contentSize != size { popover.contentSize = size }
+    }
+
     @objc private func showSettings() {
+        settings.refreshLaunchAtLogin()
         settingsWindow = show(settingsWindow, title: settings.t(.settingsTitle), view: SettingsView())
     }
 
@@ -117,5 +161,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 }
 
 extension AppDelegate: NSPopoverDelegate {
-    func popoverDidClose(_ notification: Notification) { monitor.watchApps = false }
+    func popoverWillClose(_ notification: Notification) { closingSince = ProcessInfo.processInfo.systemUptime }
+
+    func popoverDidClose(_ notification: Notification) {
+        closingSince = nil
+        popover.contentViewController = nil
+        monitor.watchApps = false
+        guard reopen else { return }
+        reopen = false
+        DispatchQueue.main.async { [weak self] in self?.openPopover() }
+    }
 }

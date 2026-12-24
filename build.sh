@@ -23,7 +23,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>CFBundleExecutable</key><string>HotPlus</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>1.2</string>
+  <key>CFBundleShortVersionString</key><string>1.3</string>
   <key>CFBundleVersion</key><string>1</string>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>LSUIElement</key><true/>
@@ -37,7 +37,11 @@ echo "OK → $APP"
 
 if [ "${1:-}" = "--install" ]; then
   pkill -x HotPlus 2>/dev/null || true
+  # Attendre la vraie fermeture : l'app refuse de se lancer en double.
+  for _ in $(seq 50); do pgrep -x HotPlus >/dev/null || break; sleep 0.1; done
+  if pgrep -x HotPlus >/dev/null; then echo "Hot + ne se ferme pas : installation annulée." >&2; exit 1; fi
   rm -rf "/Applications/Hot +.app"
   cp -R "$APP" "/Applications/Hot +.app"
-  echo "Installé → /Applications/Hot +.app"
+  open "/Applications/Hot +.app"
+  echo "Installé et relancé → /Applications/Hot +.app"
 fi

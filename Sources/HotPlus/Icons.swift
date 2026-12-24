@@ -85,6 +85,30 @@ enum HotIcon {
     }
 }
 
+/// Icônes gardées d'un affichage à l'autre : une nouvelle NSImage à chaque rendu ferait un fondu (icône dédoublée) pendant les animations.
+enum AppIcons {
+    private static var apps: [String: NSImage] = [:]
+    private static var drawn: [String: NSImage] = [:]
+
+    static func app(_ pid: pid_t, name: String) -> NSImage? {
+        let key = "\(pid)|\(name)"
+        if let i = apps[key] { return i }
+        let i = NSRunningApplication(processIdentifier: pid)?.icon
+        apps[key] = i
+        return i
+    }
+
+    /// `key` doit contenir tout ce qui change le dessin (état, taille, mode clair ou sombre).
+    static func drawn(_ key: String, _ make: () -> NSImage) -> NSImage {
+        if let i = drawn[key] { return i }
+        let i = make()
+        drawn[key] = i
+        return i
+    }
+
+    static func clear() { apps = [:] }
+}
+
 extension Level {
     /// 3 états : normal, tiède, chaud (chaud et critique partagent le dernier).
     var step: Int { min(rawValue, 2) }

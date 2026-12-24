@@ -28,7 +28,7 @@ final class AppEnergy {
     /// Secours sans coalitions : 1 % d'un cœur ≈ 37,5 mW, pour garder les mêmes seuils.
     private static let mWPerCorePercent = 37.5
     /// Lissage (moyenne glissante exponentielle) : l'énergie GPU arrive par paquets.
-    private static let alpha = 0.4
+    static let alpha = 0.4
     /// Apps où l'on nomme l'outil réel qui tourne dedans.
     private static let hosts: Set<String> = [
         "com.apple.Terminal", "com.googlecode.iterm2", "dev.zed.Zed", "com.microsoft.VSCode",
@@ -57,6 +57,7 @@ final class AppEnergy {
     private var ema: [pid_t: Double] = [:]       // mW lissés, par app
     private var use: [pid_t: (cpu: Double, gpu: Double?)] = [:] // % bruts de la mesure, par app
     private var useEMA: [pid_t: (cpu: Double, gpu: Double?)] = [:] // % lissés, par app
+    private var systemEMA: Double?              // % de tout le processeur hors apps, lissé à part
     private var lastToolProc: [pid_t: Proc] = [:] // par processus, dans les apps hôtes
     private var toolEMA: [pid_t: [String: Double]] = [:] // mW lissés, par app hôte puis par outil
     private var toolCache: [pid_t: (start: UInt64, tool: String?)] = [:]
@@ -67,16 +68,18 @@ final class AppEnergy {
     private static let holdCount = 5
 
     func reset() {
+        systemEMA = nil
         lastCoal = [:]; lastProc = [:]; lastToolProc = [:]; lastTime = 0
         ema = [:]; use = [:]; useEMA = [:]; toolEMA = [:]; toolCache = [:]; shown = nil; streak = nil; calm = 0
     }
 
     /// Fait une mesure et renvoie l'app à signaler (nil sous le seuil ou à la première lecture).
-    func read() -> Hog? {
+    /// `total` : charge globale brute (% de tout le processeur) sur le même intervalle.
+    func read(_ running: [NSRunningApplication], total: Double? = nil) -> Hog? {
         let now = mach_absolute_time()
         let me = getpid()
         var apps: [pid_t: NSRunningApplication] = [:]
-        for a in NSWorkspace.shared.runningApplications where a.activationPolicy != .prohibited && a.processIdentifier > 0 && a.processIdentifier != me {
+        for a in running where a.activationPolicy != .prohibited && a.processIdentifier > 0 && a.processIdentifier != me {
             apps[a.processIdentifier] = a
         }
         let elapsed = lastTime > 0 && now > lastTime ? Double(now - lastTime) * timebase : 0 // ns
@@ -107,6 +110,12 @@ final class AppEnergy {
             useEMA[pid] = (o.cpu + Self.alpha * (u.cpu - o.cpu), gpu)
         }
         useEMA = useEMA.filter { apps[$0.key] != nil }
+        // Hors apps : charge totale moins la somme des apps, mesurée à chaque tour puis lissée (atténue les à-coups quand une app entre ou sort).
+        if let total, elapsed > 0 {
+            let appsCPU = use.values.reduce(0) { $0 + $1.cpu } / Self.cores
+            let raw = max(0, total - appsCPU)
+            systemEMA = systemEMA.map { $0 + Self.alpha * (raw - $0) } ?? raw
+        }
         guard let top = ema.max(by: { $0.value < $1.value }), let app = apps[top.key] else { return nil }
 
         // Outil réel dans un terminal ou un IDE.
@@ -305,16 +314,21 @@ final class AppEnergy {
     enum Resource { case cpu, ram }
     var ready: Bool { lastTime > 0 && !useEMA.isEmpty }
     struct Top: Identifiable, Equatable {
+        /// Ligne « Système » : pas une app, le nom est traduit à l'affichage.
+        static let systemPid: pid_t = -1
         let pid: pid_t; let name: String; let value: Double
         var id: pid_t { pid }
+        var isSystem: Bool { pid == Self.systemPid }
     }
 
     /// Les apps qui consomment le plus une ressource. CPU : % de tout le processeur, moyenne lissée des dernières mesures
     /// (vide pendant les 2 premières secondes). RAM : lue à la demande, en Go.
-    func top(_ r: Resource, count: Int = 6) -> [Top] {
+    /// Ce qui n'appartient à aucune app (Spotlight, affichage, noyau…) devient la ligne « Système » : charge totale moins apps.
+    /// Calculé par différence, car les processus root ne sont pas lisibles sans droits admin.
+    func top(_ r: Resource, _ running: [NSRunningApplication], count: Int = 6) -> [Top] {
         let me = getpid()
         var apps: [pid_t: NSRunningApplication] = [:]
-        for a in NSWorkspace.shared.runningApplications where a.activationPolicy != .prohibited && a.processIdentifier > 0 && a.processIdentifier != me {
+        for a in running where a.activationPolicy != .prohibited && a.processIdentifier > 0 && a.processIdentifier != me {
             apps[a.processIdentifier] = a
         }
         let values: [pid_t: Double]
@@ -324,9 +338,12 @@ final class AppEnergy {
         }
         let minimum = r == .ram ? 0.01 : 0.5 // on écarte ce qui ne consomme rien
         let scale = r == .cpu ? Self.cores : 1
-        return values.filter { $0.value >= minimum && apps[$0.key] != nil }
-            .sorted { $0.value > $1.value }.prefix(count)
+        var list = values.filter { $0.value >= minimum && apps[$0.key] != nil }
             .map { Top(pid: $0.key, name: apps[$0.key]?.localizedName ?? "?", value: $0.value / scale) }
+        if r == .cpu, ready, let system = systemEMA, system >= 0.5 {
+            list.append(Top(pid: Top.systemPid, name: "", value: system))
+        }
+        return Array(list.sorted { $0.value > $1.value }.prefix(count))
     }
 
     /// Mémoire par app en Go : chaque processus compte pour l'app de sa coalition (ou son app responsable en secours).
@@ -344,8 +361,8 @@ final class AppEnergy {
         var out: [pid_t: Double] = [:]
         for pid in Self.allPids() where pid > 0 {
             let owner: pid_t?
-            if apps[pid] != nil { owner = pid }
-            else if !appOf.isEmpty { owner = Self.coalitionID(pid).flatMap { appOf[$0] } }
+            // La coalition d'abord : un helper que macOS liste comme une app (« Discord Helper ») compte pour son app, comme pour le CPU.
+            if !appOf.isEmpty { owner = Self.coalitionID(pid).flatMap { appOf[$0] } ?? (apps[pid] != nil ? pid : nil) }
             else { owner = self.owner(of: pid, apps: apps) }
             guard let owner else { continue }
             var info = rusage_info_v6()

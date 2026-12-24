@@ -1,5 +1,12 @@
 import Foundation
 
+extension Double {
+    /// Nombre écrit dans la langue de l'app (12,3 en français, 12.3 en anglais), pas dans celle du Mac.
+    func text(_ lang: String, digits: Int) -> String {
+        formatted(.number.precision(.fractionLength(digits)).locale(Locale(identifier: lang)))
+    }
+}
+
 /// Textes localisés (EN/FR), résolus à l'exécution pour permettre le changement de langue à chaud.
 enum L {
     case about, settings, quit
@@ -16,7 +23,7 @@ enum L {
     case tipPNominal, tipPFair, tipPSerious, tipPCritical
     case usage, cpu, gpu, ram
     case appHog(String), appHogTool(String, String), gigabytes
-    case topSubtitle, live, remaining, macPower, usedLabel, showSwap, swap(String), measuring, nothingToShow, cpuCaption, ramCaption
+    case topSubtitle, live, remaining, macPower, macPowerRate, system, systemHint, usedLabel, showSwap, swap(String), measuring, nothingToShow, cpuCaption, ramCaption
     case sectionDisplay, sectionGeneral, sourceHint
 
     func text(_ l: String) -> String {
@@ -75,6 +82,9 @@ enum L {
         case .showSwap: return fr ? "Afficher le swap (page RAM)" : "Show swap (RAM page)"
         case .usedLabel: return fr ? "utilisés" : "used"
         case .macPower: return fr ? "consommation du Mac" : "Mac power draw"
+        case .macPowerRate: return fr ? "relevée 1 fois par minute" : "read once a minute"
+        case .system: return fr ? "Système" : "System"
+        case .systemHint: return fr ? "macOS et tout ce qui n'appartient à aucune app : Spotlight, affichage, noyau…" : "macOS and anything that belongs to no app: Spotlight, display, kernel…"
         case .swap(let v): return fr ? "Swap : \(v)" : "Swap: \(v)"
         case .cpuCaption: return fr ? "En % de tout le processeur, mis à jour toutes les 2 s." : "As % of the whole processor, updated every 2 s."
         case .ramCaption: return fr ? "Mémoire de chaque app et de ses processus, mise à jour toutes les 2 s. Le swap est sur le SSD interne." : "Memory of each app and its processes, updated every 2 s. Swap lives on the internal SSD."

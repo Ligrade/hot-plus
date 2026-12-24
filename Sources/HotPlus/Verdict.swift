@@ -8,12 +8,10 @@ enum Level: Int {
 
     /// Seuils (°C) sur la température max des capteurs SoC/CPU.
     /// Apple Silicon : tourne couramment 40-70 °C en charge, limite autour de 100-105 °C.
-    /// Intel : plus chaud au repos et plafonne vers 100 °C.
     static func from(celsius t: Double) -> Level {
-        let (warm, hot, crit): (Double, Double, Double) = ThermalSensor.isAppleSilicon ? (65, 85, 100) : (70, 90, 100)
-        if t >= crit { return .critical }
-        if t >= hot { return .hot }
-        if t >= warm { return .warm }
+        if t >= 100 { return .critical }
+        if t >= 85 { return .hot }
+        if t >= 65 { return .warm }
         return .normal
     }
 }

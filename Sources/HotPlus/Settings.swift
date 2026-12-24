@@ -6,7 +6,7 @@ enum TempUnit: String, CaseIterable { case celsius, fahrenheit }
 enum BarStyle: String, CaseIterable { case iconAndTemp, tempOnly, iconOnly }
 enum AppLanguage: String, CaseIterable { case system, en, fr }
 
-let appVersion = "1.2"
+let appVersion = "1.3"
 let repoURL = URL(string: "https://github.com/Ligrade/hot-plus")!
 
 final class Settings: ObservableObject {
@@ -43,6 +43,13 @@ final class Settings: ObservableObject {
         let st = SMAppService.mainApp.status
         if on && st == .requiresApproval { loginMessage = .loginNeedsApproval }
         launchAtLogin = st == .enabled
+    }
+
+    /// Relit l'état réel : il peut être modifié dans Réglages Système > Éléments de connexion.
+    func refreshLaunchAtLogin() {
+        let on = SMAppService.mainApp.status == .enabled
+        if on, loginMessage != nil { loginMessage = nil }
+        if on != launchAtLogin { launchAtLogin = on }
     }
 
     var lang: String {

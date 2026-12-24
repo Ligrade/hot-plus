@@ -17,7 +17,7 @@
 </p>
 
 <p align="center">
-  <code>v1.2</code> · macOS 13+ · Apple Silicon only · Swift · Open source, free for use · By Ligrade
+  <code>v1.3</code> · macOS 13+ · Apple Silicon only · Swift · Open source, free for use · By Ligrade
 </p>
 
 <p align="center">
@@ -54,7 +54,7 @@ Hot + is a tiny menu-bar app for macOS. It shows the temperature of your Mac, te
 - **Energy alert**: when an app uses a lot of energy, a small note names it (and the real tool, e.g. "Claude Code (in Claude)") with its live CPU, GPU and RAM. Measured like Activity Monitor's Energy tab, only while the popover is open.
 - **Custom icons**: a thermometer for temperature and a dial for pressure, each in green, amber or red.
 - **Menu bar display**: icon + temperature, temperature only, or icon only.
-- **Refresh every 1, 3, 5 or 10 seconds** (3 s by default). Idle cost is close to 0 % CPU and about 15 MB of memory.
+- **Refresh every 1, 3, 5 or 10 seconds** (3 s by default). Idle cost is about 0.6 % of one CPU core and 20 MB of memory.
 - **Launch at login** (optional).
 - **English and French**, following your system language or set manually.
 
@@ -74,7 +74,7 @@ Requires macOS 13+ and the Swift / Xcode command-line tools.
 
 ```bash
 ./build.sh            # builds "build/Hot +.app" (ad-hoc signed)
-./build.sh --install  # also copies it to /Applications
+./build.sh --install  # also installs it in /Applications and relaunches it
 open "build/Hot +.app"
 ```
 
@@ -129,7 +129,7 @@ Hot + est une petite app de barre de menus pour macOS. Elle affiche la températ
 - **Alerte énergie** : quand une app consomme beaucoup, une petite note la nomme (avec l'outil réel, par ex. « Claude Code (dans Claude) ») et affiche son CPU, GPU et RAM en direct. Mesuré comme l'onglet Énergie du Moniteur d'activité, seulement popover ouvert.
 - **Icônes dessinées sur mesure** : un thermomètre pour la température et un cadran pour la pression, chacun en vert, ambre ou rouge.
 - **Affichage dans la barre** : icône + température, température seule, ou icône seule.
-- **Rafraîchissement toutes les 1, 3, 5 ou 10 secondes** (3 s par défaut). Au repos : environ 0 % de CPU et 15 Mo de mémoire.
+- **Rafraîchissement toutes les 1, 3, 5 ou 10 secondes** (3 s par défaut). Au repos : environ 0,6 % d'un cœur du CPU et 20 Mo de mémoire.
 - **Lancement au démarrage** (optionnel).
 - **Anglais et français**, selon la langue du système ou réglable à la main.
 
@@ -149,7 +149,7 @@ Nécessite macOS 13+ et les outils en ligne de commande Swift / Xcode.
 
 ```bash
 ./build.sh            # produit « build/Hot +.app » (signature ad hoc)
-./build.sh --install  # le copie aussi dans /Applications
+./build.sh --install  # installe aussi l'app dans /Applications et la relance
 open "build/Hot +.app"
 ```
 
@@ -184,5 +184,5 @@ Hot + lit les capteurs IOKit HID de la puce (`PMU tdie*`, SoC / CPU) et affiche 
 ---
 
 <p align="center">
-  <strong>Hot + v1.2 · By Ligrade</strong> · <a href="https://github.com/Ligrade/hot-plus">github.com/Ligrade/hot-plus</a>
+  <strong>Hot + v1.3 · By Ligrade</strong> · <a href="https://github.com/Ligrade/hot-plus">github.com/Ligrade/hot-plus</a>
 </p>
